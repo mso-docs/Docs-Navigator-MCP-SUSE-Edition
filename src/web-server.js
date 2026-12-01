@@ -57,13 +57,13 @@ app.get('/api/sources', async (req, res) => {
 // Search documentation
 app.post('/api/search', async (req, res) => {
   try {
-    const { query, source = 'all', limit = 5 } = req.body;
+    const { query, source = 'all', limit = 5, product, version } = req.body;
     
     if (!query) {
       return res.status(400).json({ error: 'Query is required' });
     }
 
-    const results = await vectorService.search(query, source, limit);
+    const results = await vectorService.search(query, source, limit, { product, version });
     res.json({ results });
   } catch (error) {
     res.status(500).json({ error: String(error) });
@@ -80,7 +80,7 @@ app.post('/api/ask', async (req, res) => {
     }
 
     // Search for relevant documentation
-    const searchResults = await vectorService.search(question, 'all', 5);
+    const searchResults = await vectorService.search(question, 'all', 5, { product: req.body.product, version: req.body.version });
     
     // Generate answer using AI. If no model is reachable, still return the passages.
     try {

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Index all documentation sources sequentially
 
-SOURCES=("suse" "rancher" "rke2" "longhorn" "harvester" "neuvector" "kubewarden")
+SOURCES=("suse" "leap" "tumbleweed" "agama" "wiki" "rancher" "k3s" "rke2" "longhorn" "harvester" "neuvector" "kubewarden")
 
 for SOURCE in "${SOURCES[@]}"; do
   echo "========================================="

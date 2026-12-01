@@ -1,6 +1,6 @@
 # SUSE Docs Navigator (MCP)
 
-Search SUSE, Rancher, K3s, RKE2, Longhorn, Harvester, NeuVector, and Kubewarden documentation from your browser or from your AI tools, over the Model Context Protocol (MCP).
+Search SUSE, openSUSE Leap, Tumbleweed, Agama, the openSUSE Wiki, Rancher, K3s, RKE2, Longhorn, Harvester, NeuVector, and Kubewarden documentation from your browser or from your AI tools, over the Model Context Protocol (MCP).
 
 > **Not an official SUSE product.** This is an independent community project. SUSE, Rancher, and the chameleon are trademarks of SUSE LLC.
 
@@ -11,6 +11,7 @@ Search SUSE, Rancher, K3s, RKE2, Longhorn, Harvester, NeuVector, and Kubewarden 
 - **Directory listing:** [Glama](https://glama.ai/mcp/servers/mso-docs/Docs-Navigator-MCP-SUSE-Edition)
 - **Portfolio:** [mso-docs.github.io/mac-portfolio](https://mso-docs.github.io/mac-portfolio/)
 - **Hack Week GitHub branch:** the version submitted for SUSE Hack Week 25 (December 1–5, 2025) is also preserved on the [`hackathon-submission`](https://github.com/mso-docs/Docs-Navigator-MCP-SUSE-Edition/tree/hackathon-submission) branch.
+- **Hack Week 26:** work in progress to add official openSUSE sources (Leap 16, Tumbleweed, Agama, and a curated Wiki set). The project remains an independent community effort, not an official SUSE product.
 
 ![SUSE Docs Navigator](assets/docs-nav-suse.png)
 
@@ -24,8 +25,11 @@ Search SUSE, Rancher, K3s, RKE2, Longhorn, Harvester, NeuVector, and Kubewarden 
 | `summarize_doc` | Brief, detailed, or bullet-point summary of a page (needs an AI model) |
 | `index_documentation` | Crawl and index one source, or all |
 | `list_doc_sources` | Show the sources and their index status |
+| `lookup_package` | Look up a package in official OBS metadata (optional product/version) |
 
 Search needs no model and no key. Keyword search runs on SQLite FTS5 (BM25). If you have Ollama, you can add semantic search with embeddings. AI answers are optional and work with Ollama, Hugging Face Inference Providers (open models), OpenAI, or Anthropic.
+
+Search is version-aware. A query such as "How do I set a firewall on Leap 16?" prefers Leap 16 and Agama pages over older Leap 15 manuals. You can also pass optional `product` and `version` arguments to the `search_docs` MCP tool.
 
 ## Quickstart
 
@@ -37,7 +41,7 @@ cd Docs-Navigator-MCP-SUSE-Edition
 npm ci
 cp .env.example .env          # defaults: keyword search, no AI model
 
-npm run index k3s             # index one source (about 30 pages); try rancher, rke2, longhorn, ...
+npm run index agama           # index one source (about 50 pages); try leap, tumbleweed, k3s, wiki, ...
 npm run web                   # web UI at http://localhost:3000
 ```
 

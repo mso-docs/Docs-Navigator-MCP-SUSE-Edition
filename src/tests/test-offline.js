@@ -34,7 +34,11 @@ async function test(name, fn) {
 
 const { LexicalIndex } = await import('../services/lexical-service.js');
 const { VectorService } = await import('../services/vector-service.js');
-const { rankUrls } = await import('../utils/sitemap.js');
+const { rankUrls, rankSourceUrls, SKIP_KEEPING_RELEASE_NOTES, selectIndexUrls } = await import('../utils/sitemap.js');
+const { getDocSources, getSourceIds, sourceIdFromUrl } = await import('../services/sources.js');
+const { discoverLeapUrls, discoverTumbleweedUrls } = await import('../utils/opensuse-discover.js');
+const { parseDocIntent, rerankByVersion, canonicalizeVersion } = await import('../utils/version-query.js');
+const { lookupPackage, summarizeBinaries, projectMatchesIntent } = await import('../services/package-service.js');
 
 await test('lexical index ranks by relevance and filters by source', () => {
   const ix = new LexicalIndex(':memory:');
@@ -105,16 +109,252 @@ await test('huggingface provider calls the OpenAI-compatible router with the tok
   }
 });
 
-await test('MCP server lists all six tools and answers over stdio', async () => {
+
+await test('catalog lists twelve sources and distinguishes Leap from Tumbleweed URLs', () => {
+  const ids = getSourceIds({ includeAll: false });
+  assert.deepEqual(ids, ['suse', 'leap', 'tumbleweed', 'agama', 'wiki', 'rancher', 'k3s', 'rke2', 'longhorn', 'harvester', 'neuvector', 'kubewarden']);
+  assert.ok(getSourceIds({ includeAll: true }).includes('all'));
+  const sources = getDocSources();
+  assert.equal(sourceIdFromUrl('https://doc.opensuse.org/documentation/leap/startup/html/book-startup/index.html', sources), 'leap');
+  assert.equal(sourceIdFromUrl('https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/', sources), 'leap');
+  assert.equal(sourceIdFromUrl('https://doc.opensuse.org/documentation/tumbleweed/zypper/', sources), 'tumbleweed');
+  assert.equal(sourceIdFromUrl('https://agama-project.github.io/docs/overview/unattended', sources), 'agama');
+  assert.equal(sourceIdFromUrl('https://en.opensuse.org/SDB:Zypper_usage', sources), 'wiki');
+  assert.equal(sourceIdFromUrl('https://documentation.suse.com/sles/15-SP6/', sources), 'suse');
+});
+
+await test('rankUrls can keep Leap 16 release notes and drop archived manuals', () => {
+  const source = getDocSources().find((item) => item.id === 'leap');
+  const ranked = rankSourceUrls(
+    [
+      { url: 'https://doc.opensuse.org/documentation/leap/archive/15.4/security/html/book-security/index.html' },
+      { url: 'https://doc.opensuse.org/documentation/leap/security/html/book-security/index.html' },
+      { url: 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.0/html/release-notes-leap-160/' },
+      { url: 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/' },
+      { url: 'https://doc.opensuse.org/documentation/tumbleweed/zypper/' },
+    ],
+    source
+  ).map((entry) => entry.url);
+  assert.ok(ranked.includes('https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/'));
+  assert.ok(ranked.includes('https://doc.opensuse.org/documentation/leap/security/html/book-security/index.html'));
+  assert.ok(!ranked.some((url) => url.includes('/16.0/')));
+  assert.ok(!ranked.some((url) => url.includes('/archive/')));
+  assert.ok(!ranked.some((url) => url.includes('tumbleweed')));
+  assert.ok(SKIP_KEEPING_RELEASE_NOTES instanceof RegExp);
+});
+
+await test('Leap and Tumbleweed discovery keeps HTML docs and drops PDFs and archives', () => {
+  const leapHome = fs.readFileSync(path.join(root, 'src/tests/fixtures/doc-opensuse-home.html'), 'utf8');
+  const leap = discoverLeapUrls(leapHome);
+  assert.ok(leap.includes('https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/'));
+  assert.ok(leap.includes('https://doc.opensuse.org/documentation/leap/startup/html/book-startup/index.html'));
+  assert.ok(!leap.some((url) => url.endsWith('.pdf')));
+  assert.ok(!leap.some((url) => url.includes('/archive/')));
+  assert.ok(!leap.some((url) => url.includes('/single-html/')));
+  assert.ok(!leap.some((url) => url.includes('agama-project.github.io')));
+
+  const twHome = fs.readFileSync(path.join(root, 'src/tests/fixtures/tumbleweed-docs.html'), 'utf8');
+  const tw = discoverTumbleweedUrls(twHome);
+  assert.ok(tw.includes('https://doc.opensuse.org/documentation/tumbleweed/zypper/'));
+  assert.ok(tw.includes('https://doc.opensuse.org/documentation/tumbleweed/snapper/'));
+  assert.ok(tw.includes('https://doc.opensuse.org/release-notes/x86_64/openSUSE/Tumbleweed/'));
+  assert.ok(!tw.some((url) => url.includes('/todo/')));
+  assert.ok(!tw.some((url) => url.includes('en.opensuse.org')));
+});
+
+await test('selectIndexUrls pins Leap 16 release notes and spreads pages across books', () => {
+  const source = getDocSources().find((item) => item.id === 'leap');
+  const selected = selectIndexUrls(
+    [
+      { url: 'https://doc.opensuse.org/documentation/leap/security/' },
+      { url: 'https://doc.opensuse.org/documentation/leap/security/single-html/book-security/index.html' },
+      { url: 'https://doc.opensuse.org/documentation/leap/security/html/book-security/cha-ssh.html' },
+      { url: 'https://doc.opensuse.org/documentation/leap/startup/html/book-startup/index.html' },
+      { url: 'https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-network.html' },
+      { url: 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/' },
+    ],
+    source,
+    12
+  ).map((entry) => entry.url);
+  assert.equal(selected[0], 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/');
+  assert.ok(selected.includes('https://doc.opensuse.org/documentation/leap/startup/html/book-startup/index.html'));
+  assert.ok(selected.includes('https://doc.opensuse.org/documentation/leap/security/html/book-security/cha-ssh.html'));
+  assert.ok(selected.includes('https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-network.html'));
+  assert.ok(!selected.some((url) => url.includes('single-html') || url.endsWith('/security/')));
+});
+
+
+await test('parseDocIntent detects Leap, Tumbleweed, Agama, and SLES versions', () => {
+  const leap16 = parseDocIntent('How do I set a firewall on Leap 16?');
+  assert.equal(leap16.product, 'leap');
+  assert.equal(leap16.version, '16');
+  assert.ok(leap16.preferredSources.includes('leap'));
+  assert.ok(leap16.preferredSources.includes('agama'));
+
+  const both = parseDocIntent('Unattended Agama install for Leap 16.1');
+  assert.ok(both.products.includes('agama'));
+  assert.ok(both.products.includes('leap'));
+  assert.equal(both.version, '16.1');
+
+  const tw = parseDocIntent('How do I use zypper on Tumbleweed?');
+  assert.equal(tw.product, 'tumbleweed');
+  assert.ok(tw.preferredSources.includes('tumbleweed'));
+
+  const sles = parseDocIntent('SLES 15 SP6 firewall');
+  assert.equal(sles.product, 'sles');
+  assert.equal(sles.version, '15-SP6');
+  assert.equal(canonicalizeVersion('15.6', 'sles'), '15-SP6');
+
+  const leap156 = parseDocIntent('openSUSE Leap 15.6 networking');
+  assert.equal(leap156.product, 'leap');
+  assert.equal(leap156.version, '15.6');
+
+  const sles16 = parseDocIntent('SLES 16 Agama profile');
+  assert.equal(sles16.product, 'sles');
+  assert.equal(sles16.version, '16');
+  assert.ok(sles16.preferredSources.includes('suse'));
+
+  const generic = parseDocIntent('how do I install k3s');
+  assert.equal(generic.product, null);
+  assert.equal(generic.version, null);
+
+  const explicit = parseDocIntent('firewall rules', { product: 'leap', version: '16.1' });
+  assert.equal(explicit.product, 'leap');
+  assert.equal(explicit.version, '16.1');
+});
+
+await test('version-aware search prefers Leap 16 pages over older Leap manuals', () => {
+  const ix = new LexicalIndex(':memory:');
+  ix.replaceDocument(
+    'notes-16',
+    {
+      title: 'openSUSE Leap 16.1 Release Notes',
+      source: 'leap',
+      url: 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/',
+    },
+    ['Leap 16.1 firewall changes and installation notes.']
+  );
+  ix.replaceDocument(
+    'sec-156',
+    {
+      title: 'Security Guide',
+      source: 'leap',
+      url: 'https://doc.opensuse.org/documentation/leap/security/html/book-security/cha-security-firewall.html',
+    },
+    ['Configure the firewall with firewalld on the current Leap manuals.']
+  );
+  ix.replaceDocument(
+    'tw-zypp',
+    {
+      title: 'Zypper',
+      source: 'tumbleweed',
+      url: 'https://doc.opensuse.org/documentation/tumbleweed/zypper/',
+    },
+    ['Use zypper to install and update packages on Tumbleweed.']
+  );
+  ix.replaceDocument(
+    'agama',
+    {
+      title: 'Unattended installation',
+      source: 'agama',
+      url: 'https://agama-project.github.io/docs/overview/unattended',
+    },
+    ['Agama can run an unattended install from a JSON profile.']
+  );
+
+  const leapHits = ix.search('How do I set a firewall on Leap 16?', 'all', 3);
+  assert.equal(leapHits[0].metadata.url, 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/');
+  assert.ok(leapHits[0].metadata.versionAffinity > (leapHits[1]?.metadata.versionAffinity || 0));
+
+  const byParam = ix.search('firewall', 'all', 3, { product: 'leap', version: '16' });
+  assert.equal(byParam[0].metadata.url, 'https://doc.opensuse.org/release-notes/x86_64/openSUSE/Leap/16.1/html/release-notes-leap-161/');
+
+  const twHits = ix.search('How do I use zypper on Tumbleweed?', 'all', 3);
+  assert.equal(twHits[0].metadata.source, 'tumbleweed');
+
+  const agamaHits = ix.search('Agama unattended installation profile', 'all', 3);
+  assert.equal(agamaHits[0].metadata.source, 'agama');
+
+  const ranked = rerankByVersion(
+    [
+      { metadata: { source: 'k3s', url: 'https://x/b', title: 'b', score: 9 } },
+      { metadata: { source: 'leap', url: 'https://x/a', title: 'a', score: 2 } },
+    ],
+    parseDocIntent('how do I install k3s'),
+    2
+  );
+  assert.equal(ranked[0].metadata.source, 'k3s');
+  assert.equal(ranked[0].metadata.versionAffinity, undefined);
+});
+
+
+
+await test('package lookup prefers official OBS projects and honors Leap 16', async () => {
+  const fixture = {
+    query: 'zsh',
+    results_with_scm: [],
+    results_without_scm: [
+      { package: 'zsh', project: 'home:someone', version: '5.9-0.1', arch: 'x86_64', download_url: 'https://example.invalid/home/zsh.rpm' },
+      { package: 'zsh', project: 'openSUSE:Leap:15.2', version: '5.6-lp152.2.7', arch: 'x86_64', download_url: 'https://download.opensuse.org/distribution/leap/15.2/repo/oss/x86_64/zsh.rpm' },
+      { package: 'zsh', project: 'openSUSE:Factory', version: '5.9-12.6', arch: 'x86_64', download_url: 'https://download.opensuse.org/tumbleweed/repo/oss/x86_64/zsh-5.9-12.6.x86_64.rpm' },
+      { package: 'zsh', project: 'openSUSE:Factory', version: '5.9-12.6', arch: 'i586', download_url: 'https://download.opensuse.org/tumbleweed/repo/oss/i586/zsh-5.9-12.6.i586.rpm' },
+      { package: 'zsh', project: 'openSUSE:Leap:16.1', version: '5.9-160000.1.1', arch: 'x86_64', download_url: 'https://download.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/zsh.rpm' },
+      { package: 'zsh-htmldoc', project: 'openSUSE:Factory', version: '5.9-12.6', arch: 'noarch', download_url: 'https://download.opensuse.org/tumbleweed/repo/oss/noarch/zsh-htmldoc.rpm' },
+      { package: 'patchinfo.123', project: 'openSUSE:Factory', version: '1', arch: 'x86_64' },
+    ],
+  };
+  const get = async () => fixture;
+
+  const all = await lookupPackage('zsh', { get });
+  assert.equal(all.packages[0].name, 'zsh');
+  assert.equal(all.packages[0].project, 'openSUSE:Factory');
+  assert.ok(all.packages[0].arches.includes('x86_64'));
+  assert.equal(all.packages[0].zypper, 'sudo zypper install zsh');
+  assert.equal(all.packages[0].portalUrl, 'https://software.opensuse.org/package/zsh');
+  assert.ok(!all.packages.some((item) => item.project === 'home:someone' && all.packages[0].project !== 'home:someone') || all.packages[0].project !== 'home:someone');
+
+  const leap16 = await lookupPackage('zsh', { product: 'leap', version: '16', get });
+  assert.equal(leap16.packages.length, 1);
+  assert.equal(leap16.packages[0].project, 'openSUSE:Leap:16.1');
+  assert.equal(leap16.note, null);
+
+  const tw = await lookupPackage('zsh', { product: 'tumbleweed', get });
+  assert.equal(tw.packages[0].project, 'openSUSE:Factory');
+
+  const missing = await lookupPackage('zsh', { product: 'leap', version: '15.6', get });
+  assert.ok(missing.note.includes('Leap 15.6') || missing.note.includes('leap 15.6'));
+  assert.equal(missing.packages[0].name, 'zsh');
+
+  assert.equal(projectMatchesIntent('openSUSE:Leap:16.0', parseDocIntent('', { product: 'leap', version: '16' })), true);
+  assert.equal(projectMatchesIntent('openSUSE:Factory', parseDocIntent('', { product: 'leap', version: '16' })), false);
+
+  const empty = await lookupPackage('  ', { get });
+  assert.equal(empty.count, 0);
+
+  const summarized = summarizeBinaries(fixture, { name: 'zsh', intent: parseDocIntent('zypper on Tumbleweed'), limit: 3 });
+  assert.equal(summarized.packages[0].project, 'openSUSE:Factory');
+});
+
+
+await test('MCP server lists the tools and answers over stdio', async () => {
   const client = new Client({ name: 'test', version: '1.0.0' });
   const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'src', 'index.js')], env, stderr: 'pipe' });
   await client.connect(transport);
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['ask_question', 'get_doc_section', 'index_documentation', 'list_doc_sources', 'search_docs', 'summarize_doc']);
-    assert.ok(tools.find((t) => t.name === 'search_docs').inputSchema.properties.source.enum.includes('longhorn'));
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['ask_question', 'get_doc_section', 'index_documentation', 'list_doc_sources', 'lookup_package', 'search_docs', 'summarize_doc']);
+    const sourceEnum = tools.find((t) => t.name === 'search_docs').inputSchema.properties.source.enum;
+    assert.ok(sourceEnum.includes('longhorn'));
+    assert.ok(sourceEnum.includes('agama'));
+    assert.ok(sourceEnum.includes('leap'));
+    assert.ok(sourceEnum.includes('tumbleweed'));
+    assert.ok(sourceEnum.includes('wiki'));
+    const searchSchema = tools.find((t) => t.name === 'search_docs').inputSchema.properties;
+    assert.ok(searchSchema.product.enum.includes('leap'));
+    assert.ok(searchSchema.version);
+    assert.ok(tools.find((t) => t.name === 'lookup_package'));
     const sources = await client.callTool({ name: 'list_doc_sources', arguments: {} });
-    assert.equal(JSON.parse(sources.content[0].text).length, 8);
+    assert.equal(JSON.parse(sources.content[0].text).length, 12);
     const found = await client.callTool({ name: 'search_docs', arguments: { query: 'ports rke2' } });
     assert.ok(found.content[0].text.includes('Requirements'));
     const asked = await client.callTool({ name: 'ask_question', arguments: { question: 'which ports does rke2 need' } });

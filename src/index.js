@@ -10,6 +10,9 @@ import { createRequire } from 'module';
 import { AIService } from './services/ai-service.js';
 import { DocumentationService } from './services/documentation-service.js';
 import { VectorService } from './services/vector-service.js';
+import { getSourceIds } from './services/sources.js';
+import { DOC_PRODUCTS } from './utils/version-query.js';
+import { lookupPackage } from './services/package-service.js';
 
 dotenv.config();
 const pkg = createRequire(import.meta.url)('../package.json');
@@ -17,7 +20,7 @@ const pkg = createRequire(import.meta.url)('../package.json');
 // stdout carries the MCP protocol. Anything the services print must go to stderr.
 console.log = (...args) => console.error(...args);
 
-const SOURCE_IDS = ['suse', 'rancher', 'k3s', 'rke2', 'longhorn', 'harvester', 'neuvector', 'kubewarden', 'all'];
+const SOURCE_IDS = getSourceIds({ includeAll: true });
 
 class DocsNavigatorServer {
   constructor() {
@@ -67,6 +70,8 @@ class DocsNavigatorServer {
             return await this.handleIndexDocumentation(args);
           case 'list_doc_sources':
             return await this.handleListDocSources();
+          case 'lookup_package':
+            return await this.handleLookupPackage(args);
           default:
             throw new Error(`Unknown tool: ${name}`);
         }
@@ -89,7 +94,7 @@ class DocsNavigatorServer {
       {
         name: 'search_docs',
         description:
-          'Search SUSE, Rancher, K3s, and related documentation using semantic search. Returns relevant documentation sections.',
+          'Search SUSE, openSUSE (Leap, Tumbleweed, Agama, wiki), Rancher, K3s, and related documentation. Queries that name a product or version (for example Leap 16 or SLES 15 SP6) prefer matching sources and pages over older manuals. You can also pass product and version explicitly.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -99,12 +104,23 @@ class DocsNavigatorServer {
             },
             source: {
               type: 'string',
-              description: 'Optional: Filter by documentation source (suse, rancher, k3s, all)',
+              description: 'Optional: Filter by documentation source (suse, leap, tumbleweed, agama, wiki, rancher, k3s, all)',
               enum: SOURCE_IDS,
             },
             limit: {
               type: 'number',
               description: 'Maximum number of results to return (default: 5)',
+            },
+            product: {
+              type: 'string',
+              description:
+                'Optional product to prefer (leap, tumbleweed, agama, sles, sle-micro, sled). If omitted, this is detected from the query.',
+              enum: DOC_PRODUCTS,
+            },
+            version: {
+              type: 'string',
+              description:
+                'Optional version to prefer, such as 16, 16.1, 15.6, or 15-SP6. If omitted, this is detected from the query.',
             },
           },
           required: ['query'],
@@ -159,6 +175,16 @@ class DocsNavigatorServer {
               type: 'string',
               description: 'Optional: Additional context or specific area to focus on',
             },
+            product: {
+              type: 'string',
+              description:
+                'Optional product to prefer when searching for passages (leap, tumbleweed, agama, sles, sle-micro, sled).',
+              enum: DOC_PRODUCTS,
+            },
+            version: {
+              type: 'string',
+              description: 'Optional version to prefer, such as 16, 16.1, 15.6, or 15-SP6.',
+            },
           },
           required: ['question'],
         },
@@ -191,6 +217,34 @@ class DocsNavigatorServer {
           properties: {},
         },
       },
+      {
+        name: 'lookup_package',
+        description:
+          'Look up a package in official openSUSE/SUSE published OBS metadata. You can prefer a product and version such as Leap 16 or Tumbleweed. Returns name, project, version, arches, a zypper install command, and a software.opensuse.org link.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description: 'Package name, for example zsh or firefox',
+            },
+            product: {
+              type: 'string',
+              description: 'Optional product to prefer (leap, tumbleweed, sles, sled).',
+              enum: DOC_PRODUCTS,
+            },
+            version: {
+              type: 'string',
+              description: 'Optional version to prefer, such as 16, 16.1, 15.6, or 15-SP6.',
+            },
+            limit: {
+              type: 'number',
+              description: 'Maximum number of packages to return (default: 8)',
+            },
+          },
+          required: ['name'],
+        },
+      },
     ];
   }
 
@@ -199,7 +253,10 @@ class DocsNavigatorServer {
     const source = args.source || 'all';
     const limit = args.limit || 5;
 
-    const results = await this.vectorService.search(query, source, limit);
+    const results = await this.vectorService.search(query, source, limit, {
+      product: args.product,
+      version: args.version,
+    });
 
     return {
       content: [
@@ -247,7 +304,10 @@ class DocsNavigatorServer {
     const context = args.context;
 
     // Search for relevant documentation
-    const searchResults = await this.vectorService.search(question, 'all', 5);
+    const searchResults = await this.vectorService.search(question, 'all', 5, {
+      product: args.product,
+      version: args.version,
+    });
 
     // Generate answer using AI with context. Without a reachable model, return the passages instead.
     let text;
@@ -284,6 +344,23 @@ class DocsNavigatorServer {
           text: `Documentation indexing ${status.success ? 'completed' : 'failed'}.\n` +
                 `Indexed ${status.documentsIndexed} documents from ${source}.\n` +
                 (status.error ? `Error: ${status.error}` : ''),
+        },
+      ],
+    };
+  }
+
+
+  async handleLookupPackage(args) {
+    const result = await lookupPackage(args.name, {
+      product: args.product,
+      version: args.version,
+      limit: args.limit || 8,
+    });
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(result, null, 2),
         },
       ],
     };

@@ -1,6 +1,7 @@
 import { LocalIndex } from 'vectra';
 import { AIService } from './ai-service.js';
 import { LexicalIndex } from './lexical-service.js';
+import { parseDocIntent, rerankByVersion } from '../utils/version-query.js';
 import path from 'path';
 import fs from 'fs/promises';
 import pLimit from 'p-limit';
@@ -113,20 +114,27 @@ export class VectorService {
     await this.updateQueue;
   }
 
-  async search(query, source = 'all', limit = 5) {
+  async search(query, source = 'all', limit = 5, options = {}) {
+    const intent = parseDocIntent(query, options);
+    const fetchLimit = intent.product || intent.version ? Math.max(limit * 4, limit) : limit;
+    let results;
     if (this.searchMode === 'lexical') {
-      return this.lexical.search(query, source, limit);
-    }
-    try {
-      const results = await this.semanticSearch(query, source, limit);
-      if (results.length > 0 || this.searchMode === 'semantic') return results;
-    } catch (error) {
-      if (this.searchMode === 'semantic') {
-        console.error('Search failed:', error);
-        return [];
+      results = this.lexical.search(query, source, fetchLimit, options);
+    } else {
+      try {
+        results = await this.semanticSearch(query, source, fetchLimit);
+        if ((!results || results.length === 0) && this.searchMode !== 'semantic') {
+          results = this.lexical.search(query, source, fetchLimit, options);
+        }
+      } catch (error) {
+        if (this.searchMode === 'semantic') {
+          console.error('Search failed:', error);
+          return [];
+        }
+        results = this.lexical.search(query, source, fetchLimit, options);
       }
     }
-    return this.lexical.search(query, source, limit);
+    return rerankByVersion(results || [], intent, limit);
   }
 
   async semanticSearch(query, source = 'all', limit = 5) {

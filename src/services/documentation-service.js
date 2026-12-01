@@ -3,7 +3,9 @@ import * as cheerio from 'cheerio';
 import TurndownService from 'turndown';
 import { VectorService } from './vector-service.js';
 import { CacheService } from './cache-service.js';
-import { fetchSitemapUrls, rankUrls } from '../utils/sitemap.js';
+import { fetchSitemapUrls, selectIndexUrls } from '../utils/sitemap.js';
+import { getDocSources, sourceIdFromUrl } from './sources.js';
+import { discoverSourceUrls } from '../utils/opensuse-discover.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -42,60 +44,9 @@ export class DocumentationService {
   }
 
   initializeSources() {
-    const sources = [
-      {
-        id: 'suse',
-        name: 'SUSE Documentation',
-        baseUrl: process.env.SUSE_DOCS_BASE_URL || 'https://documentation.suse.com',
-        status: 'active',
-      },
-      {
-        id: 'rancher',
-        name: 'Rancher Documentation',
-        baseUrl: process.env.RANCHER_DOCS_URL || 'https://ranchermanager.docs.rancher.com',
-        status: 'active',
-      },
-      {
-        id: 'k3s',
-        name: 'K3s Documentation',
-        baseUrl: process.env.K3S_DOCS_URL || 'https://docs.k3s.io',
-        status: 'active',
-      },
-      {
-        id: 'rke2',
-        name: 'RKE2 Documentation',
-        baseUrl: process.env.RKE2_DOCS_URL || 'https://docs.rke2.io',
-        status: 'active',
-      },
-      {
-        id: 'longhorn',
-        name: 'Longhorn Documentation',
-        baseUrl: process.env.LONGHORN_DOCS_URL || 'https://longhorn.io/docs',
-        status: 'active',
-      },
-      {
-        id: 'harvester',
-        name: 'Harvester Documentation',
-        baseUrl: process.env.HARVESTER_DOCS_URL || 'https://docs.harvesterhci.io',
-        status: 'active',
-      },
-      {
-        id: 'neuvector',
-        name: 'NeuVector Documentation',
-        baseUrl: process.env.NEUVECTOR_DOCS_URL || 'https://open-docs.neuvector.com',
-        status: 'active',
-      },
-      {
-        id: 'kubewarden',
-        name: 'Kubewarden Documentation',
-        baseUrl: process.env.KUBEWARDEN_DOCS_URL || 'https://docs.kubewarden.io',
-        status: 'active',
-      },
-    ];
-
-    sources.forEach((source) => {
-      this.sources.set(source.id, source);
-    });
+    for (const source of getDocSources()) {
+      this.sources.set(source.id, { status: 'active', ...source });
+    }
   }
 
   async listSources() {
@@ -123,13 +74,7 @@ export class DocumentationService {
   }
   
   getSourceFromUrl(url) {
-    // Determine source from URL pattern
-    for (const [id, source] of this.sources.entries()) {
-      if (url.startsWith(source.baseUrl)) {
-        return id;
-      }
-    }
-    return null;
+    return sourceIdFromUrl(url, Array.from(this.sources.values()));
   }
 
   async loadPageCache() {
@@ -555,129 +500,47 @@ export class DocumentationService {
   }
 
   async discoverDocumentUrls(source) {
-    // Parse sitemap and extract URLs with optional lastmod timestamps
     const urlData = [];
-
-    try {
-      // Try the sitemap (docs path, then site root; sitemap indexes are followed)
-      const ranked = rankUrls(await fetchSitemapUrls(source.baseUrl), source.baseUrl);
-      for (const { url, lastmod } of ranked) {
-        urlData.push({ url, lastmod: lastmod ? new Date(lastmod).getTime() : null });
+    const add = (entries) => {
+      const have = new Set(urlData.map((item) => item.url));
+      for (const entry of entries || []) {
+        const url = typeof entry === 'string' ? entry : entry.url;
+        if (!url || have.has(url)) continue;
+        let lastmod = typeof entry === 'string' ? null : entry.lastmod;
+        if (lastmod && typeof lastmod !== 'number') lastmod = new Date(lastmod).getTime();
+        urlData.push({ url, lastmod: lastmod || null });
+        have.add(url);
       }
+    };
 
-      if (urlData.length === 0) {
-        console.warn(`No valid URLs found in sitemap for ${source.name}, using fallback`);
-        const fallbackUrls = this.getFallbackUrls(source);
-        urlData.push(...fallbackUrls.map(url => ({ url, lastmod: null })));
+    if (!source.skipSitemap) {
+      try {
+        add(await fetchSitemapUrls(source.baseUrl));
+      } catch (error) {
+        console.warn(`Could not fetch sitemap for ${source.name}: ${error.message}`);
       }
-    } catch (error) {
-      // Fallback: return common documentation pages
-      console.error(`Could not fetch sitemap for ${source.name}, using fallback URLs`);
-      const fallbackUrls = this.getFallbackUrls(source);
-      urlData.push(...fallbackUrls.map(url => ({ url, lastmod: null })));
     }
 
-    // Limit based on source to keep indexing reasonable
-    const limit = source.id === 'suse' ? 50 : 30;
-    return urlData.slice(0, limit);
-  }
-
-  async preFilterUrls(urlData, forceRefresh) {
-    // Pre-filter URLs to skip those that definitely haven't changed
-    // This prevents unnecessary HTTP requests
-    
-    if (forceRefresh) {
-      // If forcing refresh, process all URLs
-      return urlData.map(item => item.url);
-    }
-
-    const urlsToProcess = [];
-    let preFiltered = 0;
-
-    for (const item of urlData) {
-      const { url, lastmod } = item;
-      const cached = this.pageCache.get(url);
-
-      if (!cached) {
-        // Not in cache, must fetch
-        urlsToProcess.push(url);
-        continue;
+    if (source.discover) {
+      try {
+        add(await discoverSourceUrls(source));
+      } catch (error) {
+        console.warn(`Discovery for ${source.name} failed: ${error.message}`);
       }
-
-      // Check if we can skip based on lastmod timestamp
-      if (lastmod && cached.last_checked) {
-        if (lastmod <= cached.last_checked) {
-          // Sitemap lastmod is older than our last check - definitely unchanged
-          preFiltered++;
-          continue;
-        }
-      }
-
-      // Need to check this URL (either no lastmod, or it's newer than cache)
-      urlsToProcess.push(url);
     }
 
-    if (preFiltered > 0) {
-      console.log(`⚡ Pre-filtered ${preFiltered} URLs based on lastmod timestamps`);
+    add(this.getFallbackUrls(source));
+
+    if (urlData.length === 0) {
+      console.warn(`No URLs discovered for ${source.name}`);
+      return [];
     }
 
-    return urlsToProcess;
+    return selectIndexUrls(urlData, source, source.pageLimit || 30);
   }
 
   getFallbackUrls(source) {
-    // Provide some common starting URLs for each source
-    switch (source.id) {
-      case 'suse':
-        return [
-          `${source.baseUrl}/sles/15-SP5/`,
-          `${source.baseUrl}/sle-micro/5.5/`,
-        ];
-      case 'rancher':
-        return [
-          `${source.baseUrl}/getting-started/overview`,
-          `${source.baseUrl}/how-to-guides/new-user-guides/kubernetes-clusters-in-rancher-setup/launch-kubernetes-with-rancher`,
-        ];
-      case 'k3s':
-        return [
-          `${source.baseUrl}/`,
-          `${source.baseUrl}/installation`,
-          `${source.baseUrl}/architecture`,
-        ];
-      case 'rke2':
-        return [
-          `${source.baseUrl}/install/quickstart`,
-          `${source.baseUrl}/install/configuration`,
-          `${source.baseUrl}/architecture`,
-          `${source.baseUrl}/advanced`,
-        ];
-      case 'longhorn':
-        return [
-          `${source.baseUrl}/latest/`,
-          `${source.baseUrl}/latest/deploy/install/`,
-          `${source.baseUrl}/latest/concepts/`,
-          `${source.baseUrl}/latest/best-practices/`,
-        ];
-      case 'harvester':
-        return [
-          `${source.baseUrl}/v1.3/`,
-          `${source.baseUrl}/v1.3/install/requirements`,
-          `${source.baseUrl}/v1.3/vm/create-vm`,
-        ];
-      case 'neuvector':
-        return [
-          `${source.baseUrl}/basics/overview`,
-          `${source.baseUrl}/deploying/kubernetes`,
-          `${source.baseUrl}/navigation/multicluster`,
-        ];
-      case 'kubewarden':
-        return [
-          `${source.baseUrl}/quick-start`,
-          `${source.baseUrl}/writing-policies/`,
-          `${source.baseUrl}/operator-manual/`,
-        ];
-      default:
-        return [];
-    }
+    return source.fallbackUrls || [];
   }
 
   extractTitle(markdown) {

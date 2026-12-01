@@ -9,36 +9,63 @@ This document describes all available documentation sources that can be indexed 
 #### 1. SUSE Documentation (`suse`)
 - **URL**: https://documentation.suse.com
 - **Description**: Official SUSE Linux Enterprise documentation including installation, administration, and deployment guides
-- **Coverage**: SUSE Linux Enterprise Server (SLES), SUSE Manager, openSUSE, and related products
+- **Coverage**: SUSE Linux Enterprise Server (SLES), SUSE Manager, and related products
 - **Index command**: `npm run index suse`
+
+### openSUSE
+
+#### 2. openSUSE Leap Documentation (`leap`)
+- **URL**: https://doc.opensuse.org
+- **Description**: Official openSUSE Leap documentation
+- **Coverage**: Leap 16.1 and 16.0 release notes, plus the current Leap manuals published on the site (the complete guide set is still the Leap 15.6 manuals). The Agama installer guide is a separate source.
+- **Notes**: The published `doc.opensuse.org` sitemap does not yet list Leap 16, so the indexer also reads the live documentation homepage.
+- **Index command**: `npm run index leap`
+
+#### 3. openSUSE Tumbleweed Documentation (`tumbleweed`)
+- **URL**: https://doc.opensuse.org/documentation/tumbleweed/
+- **Description**: openSUSE Tumbleweed user documentation and release notes
+- **Coverage**: Choosing a distribution, installation, Zypper, Snapper, updates, and the Tumbleweed release notes
+- **Index command**: `npm run index tumbleweed`
+
+#### 4. Agama Installer Documentation (`agama`)
+- **URL**: https://agama-project.github.io/docs
+- **Description**: Official documentation for Agama, the installer used by Leap 16 and Tumbleweed
+- **Coverage**: Interactive and unattended installation, profiles, CLI, remote access, and user guides
+- **Index command**: `npm run index agama`
+
+#### 5. openSUSE Wiki (`wiki`)
+- **URL**: https://en.opensuse.org
+- **Description**: A curated set of high-value wiki pages, not the entire wiki
+- **Coverage**: Documentation and installation portals, Zypper and package management, upgrades, Snapper, and similar system-administration topics
+- **Index command**: `npm run index wiki`
 
 ### Rancher Ecosystem
 
-#### 2. Rancher Documentation (`rancher`)
+#### 6. Rancher Documentation (`rancher`)
 - **URL**: https://ranchermanager.docs.rancher.com
 - **Description**: Rancher Manager documentation for Kubernetes cluster management
 - **Coverage**: Installation, deployment, cluster management, authentication, monitoring
 - **Index command**: `npm run index rancher`
 
-#### 3. K3s Documentation (`k3s`)
+#### 7. K3s Documentation (`k3s`)
 - **URL**: https://docs.k3s.io
 - **Description**: Lightweight Kubernetes distribution documentation
 - **Coverage**: Installation, configuration, networking, storage, security
 - **Index command**: `npm run index k3s`
 
-#### 4. RKE2 Documentation (`rke2`)
+#### 8. RKE2 Documentation (`rke2`)
 - **URL**: https://docs.rke2.io
 - **Description**: Rancher Kubernetes Engine 2 (RKE2) documentation
 - **Coverage**: Enterprise Kubernetes distribution, security-focused, FIPS 140-2 compliant
 - **Index command**: `npm run index rke2`
 
-#### 5. Longhorn Documentation (`longhorn`)
+#### 9. Longhorn Documentation (`longhorn`)
 - **URL**: https://longhorn.io/docs
 - **Description**: Cloud-native distributed block storage for Kubernetes
 - **Coverage**: Installation, volumes, snapshots, backups, disaster recovery
 - **Index command**: `npm run index longhorn`
 
-#### 6. Harvester Documentation (`harvester`)
+#### 10. Harvester Documentation (`harvester`)
 - **URL**: https://docs.harvesterhci.io
 - **Description**: Open-source hyper-converged infrastructure (HCI) solution
 - **Coverage**: VM management, storage, networking, Kubernetes integration
@@ -46,13 +73,13 @@ This document describes all available documentation sources that can be indexed 
 
 ### Security & Policy
 
-#### 7. NeuVector Documentation (`neuvector`)
+#### 11. NeuVector Documentation (`neuvector`)
 - **URL**: https://open-docs.neuvector.com
 - **Description**: Full lifecycle container security platform
 - **Coverage**: Runtime security, vulnerability scanning, compliance, network protection
 - **Index command**: `npm run index neuvector`
 
-#### 8. Kubewarden Documentation (`kubewarden`)
+#### 12. Kubewarden Documentation (`kubewarden`)
 - **URL**: https://docs.kubewarden.io
 - **Description**: Policy engine for Kubernetes using WebAssembly
 - **Coverage**: Policy writing, deployment, testing, integration with admission controllers
@@ -65,6 +92,10 @@ This document describes all available documentation sources that can be indexed 
 ```bash
 # Index a specific source
 npm run index suse
+npm run index leap
+npm run index tumbleweed
+npm run index agama
+npm run index wiki
 npm run index rancher
 npm run index k3s
 npm run index rke2
@@ -102,6 +133,14 @@ npm run query-cache -- --source rke2
 ### For SUSE Linux Users
 - **Primary**: `suse`
 - **Related**: `rancher`, `k3s`, `rke2`
+
+### For openSUSE Leap Users
+- **Primary**: `leap`, `agama`
+- **Related**: `wiki`, `suse`
+
+### For openSUSE Tumbleweed Users
+- **Primary**: `tumbleweed`, `agama`
+- **Related**: `wiki`
 
 ### For Kubernetes Users
 - **Core**: `k3s`, `rke2`, `rancher`
@@ -185,6 +224,10 @@ Add these to your `.env` file to customize source URLs:
 ```env
 # Core sources (already configured)
 SUSE_DOCS_BASE_URL=https://documentation.suse.com
+LEAP_DOCS_BASE_URL=https://doc.opensuse.org
+TUMBLEWEED_DOCS_BASE_URL=https://doc.opensuse.org
+AGAMA_DOCS_URL=https://agama-project.github.io/docs
+OPENSUSE_WIKI_URL=https://en.opensuse.org
 RANCHER_DOCS_URL=https://ranchermanager.docs.rancher.com
 K3S_DOCS_URL=https://docs.k3s.io
 

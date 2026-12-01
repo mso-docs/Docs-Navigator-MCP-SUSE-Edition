@@ -67,7 +67,7 @@ try {
     const sourceIndex = args.indexOf('--rebuild-source') + 1;
     const source = args[sourceIndex];
     if (!source) {
-      console.error('❌ Error: --rebuild-source requires a source ID (suse, rancher, k3s, or all)');
+      console.error('❌ Error: --rebuild-source requires a source ID (suse, leap, tumbleweed, agama, wiki, rancher, k3s, or all)');
       process.exit(1);
     }
     await rebuildSource(source);

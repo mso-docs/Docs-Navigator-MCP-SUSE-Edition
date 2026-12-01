@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
+import { parseDocIntent, rerankByVersion } from '../utils/version-query.js';
 
 const STOPWORDS = new Set(
   'a an and are as at be by for from has have how i in is it its of on or that the this to was what when where which who why with you your do does can'.split(
@@ -79,9 +80,12 @@ export class LexicalIndex {
   }
 
   /** Best chunk per document, in the same shape the vector search returns. */
-  search(query, source = 'all', limit = 5) {
+  search(query, source = 'all', limit = 5, options = {}) {
     const match = LexicalIndex.toMatchQuery(query);
     if (!match) return [];
+    const intent = parseDocIntent(query, options);
+    const wantsVersion = Boolean(intent.product || intent.version);
+    const uniqueCap = wantsVersion ? Math.max(limit * 4, limit) : limit;
     const db = this.open();
     const params = [match];
     let sourceClause = '';
@@ -89,7 +93,7 @@ export class LexicalIndex {
       sourceClause = 'AND source = ?';
       params.push(source);
     }
-    params.push(limit * 6);
+    params.push(uniqueCap * 6);
     const rows = db
       .prepare(
         `SELECT content, title, source, url, doc_id, bm25(chunks, 1.0, 4.0) AS rank
@@ -104,9 +108,9 @@ export class LexicalIndex {
         content: row.content,
         metadata: { source: row.source, url: row.url, title: row.title, score: -row.rank },
       });
-      if (seen.size >= limit) break;
+      if (seen.size >= uniqueCap) break;
     }
-    return [...seen.values()];
+    return rerankByVersion([...seen.values()], intent, limit);
   }
 
   close() {
